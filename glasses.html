@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Smart Pit Detection Glasses</title>
+  <style>
+    body { font-family: sans-serif; text-align: center; background: #121212; color: white; padding: 20px; }
+    button { font-size: 20px; padding: 12px 24px; background: #00c853; color: black; border: none; border-radius: 8px; cursor: pointer; }
+    #status { font-size: 28px; font-weight: bold; margin: 20px; color: #ffea00; }
+    #webcam-container canvas { border: 3px solid white; border-radius: 10px; max-width: 100%; }
+  </style>
+</head>
+<body>
+
+  <h1>Smart Pit Detection Glasses</h1>
+  <button type="button" onclick="init()">Start Camera & AI</button>
+  <div id="status">Waiting to start...</div>
+  <div id="webcam-container"></div>
+  <div id="label-container"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+  <script type="text/javascript">
+    const URL = "https://teachablemachine.withgoogle.com/models/7m5C1QB2b/";
+
+    let model, webcam, labelContainer, maxPredictions;
+    let lastSpoken = "";
+    let lastSpokenTime = 0;
+
+    async function init() {
+      const modelURL = URL + "model.json";
+      const metadataURL = URL + "metadata.json";
+
+      document.getElementById("status").innerText = "Loading AI Model...";
+      model = await tmImage.load(modelURL, metadataURL);
+      maxPredictions = model.getTotalClasses();
+
+      const flip = false;
+      webcam = new tmImage.Webcam(320, 320, flip);
+      await webcam.setup();
+      await webcam.play();
+      window.requestAnimationFrame(loop);
+
+      document.getElementById("webcam-container").appendChild(webcam.canvas);
+      labelContainer = document.getElementById("label-container");
+      for (let i = 0; i < maxPredictions; i++) {
+        labelContainer.appendChild(document.createElement("div"));
+      }
+      document.getElementById("status").innerText = "Scanning road...";
+    }
+
+    async function loop() {
+      webcam.update();
+      await predict();
+      window.requestAnimationFrame(loop);
+    }
+
+    function speakAlert(text) {
+      const now = Date.now();
+      if (text !== lastSpoken || (now - lastSpokenTime) > 3000) {
+        window.speechSynthesis.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.rate = 1.0;
+        window.speechSynthesis.speak(utterance);
+        lastSpoken = text;
+        lastSpokenTime = now;
+      }
+    }
+
+    async function predict() {
+      const prediction = await model.predict(webcam.canvas);
+      let topClass = "";
+      let topProb = 0;
+
+      for (let i = 0; i < maxPredictions; i++) {
+        const name = prediction[i].className;
+        const prob = prediction[i].probability;
+        labelContainer.childNodes[i].innerHTML = name + ": " + (prob * 100).toFixed(0) + "%";
+        if (prob > topProb) {
+          topProb = prob;
+          topClass = name;
+        }
+      }
+
+      const statusBox = document.getElementById("status");
+
+      if (topProb >= 0.80) {
+        const label = topClass.toUpperCase();
+        if (label.includes("PIT")) {
+          statusBox.innerText = "WARNING: PIT AHEAD!";
+          statusBox.style.color = "#ff5252";
+          speakAlert("Warning, pit ahead");
+        } else if (label.includes("OBSTACLE")) {
+          statusBox.innerText = "CAUTION: OBSTACLE!";
+          statusBox.style.color = "#ffab40";
+          speakAlert("Caution, obstacle ahead");
+        } else {
+          statusBox.innerText = "Normal Road";
+          statusBox.style.color = "#69f0ae";
+        }
+      }
+    }
+  </script>
+</body>
+</html>
