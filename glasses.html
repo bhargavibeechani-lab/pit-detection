@@ -38,7 +38,7 @@
 
       const flip = false;
       webcam = new tmImage.Webcam(320, 320, flip);
-      await webcam.setup();
+      await webcam.setup({ facingmode:"environment" });
       await webcam.play();
       window.requestAnimationFrame(loop);
 
