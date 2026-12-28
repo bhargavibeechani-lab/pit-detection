@@ -2,18 +2,50 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Smart Pit Detection Glasses</title>
   <style>
-    body { font-family: sans-serif; text-align: center; background: #121212; color: white; padding: 20px; }
-    button { font-size: 20px; padding: 12px 24px; background: #00c853; color: black; border: none; border-radius: 8px; cursor: pointer; }
-    #status { font-size: 28px; font-weight: bold; margin: 20px; color: #ffea00; }
-    #webcam-container canvas { border: 3px solid white; border-radius: 10px; max-width: 100%; }
+    body {
+      font-family: Arial, sans-serif;
+      text-align: center;
+      background: #121212;
+      color: #ffffff;
+      padding: 20px;
+      margin: 0;
+    }
+    button {
+      font-size: 20px;
+      padding: 12px 24px;
+      background: #00c853;
+      color: #000000;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-weight: bold;
+    }
+    #status {
+      font-size: 26px;
+      font-weight: bold;
+      margin: 20px 0;
+      color: #ffea00;
+    }
+    #webcam-container canvas {
+      border: 3px solid #ffffff;
+      border-radius: 10px;
+      max-width: 100%;
+      height: auto;
+    }
+    #label-container {
+      margin-top: 16px;
+      font-size: 18px;
+      line-height: 1.6;
+    }
   </style>
 </head>
 <body>
 
   <h1>Smart Pit Detection Glasses</h1>
-  <button type="button" onclick="init()">Start Camera & AI</button>
+  <button type="button" onclick="init()">Start Camera &amp; AI</button>
   <div id="status">Waiting to start...</div>
   <div id="webcam-container"></div>
   <div id="label-container"></div>
@@ -26,21 +58,28 @@
     const URL = "PASTE_YOUR_MODEL_URL_HERE";
 
     let model, video, canvas, ctx, labelContainer, maxPredictions;
+    let isRunning = false;
     let lastSpoken = "";
     let lastSpokenTime = 0;
 
     async function getRearCameraStream() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error("Camera API is not supported on this browser.");
+      }
+
+      // 1. Try strict rear camera first
       try {
         return await navigator.mediaDevices.getUserMedia({
           video: { facingMode: { exact: "environment" } },
           audio: false
         });
       } catch (err) {
+        // 2. Otherwise inspect available video cameras and pick the rear/last camera
         const devices = await navigator.mediaDevices.enumerateDevices();
         const videoDevices = devices.filter(d => d.kind === "videoinput");
         const backCam =
           videoDevices.find(d => /back|rear|environment/i.test(d.label)) ||
-          videoDevices[videoDevices.length - 1];
+          (videoDevices.length > 1 ? videoDevices[videoDevices.length - 1] : null);
 
         if (backCam && backCam.deviceId) {
           return await navigator.mediaDevices.getUserMedia({
@@ -49,6 +88,7 @@
           });
         }
 
+        // 3. Final fallback to environment facingMode
         return await navigator.mediaDevices.getUserMedia({
           video: { facingMode: "environment" },
           audio: false
@@ -57,49 +97,75 @@
     }
 
     async function init() {
-      const modelURL = URL + "model.json";
-      const metadataURL = URL + "metadata.json";
+      const statusBox = document.getElementById("status");
 
-      document.getElementById("status").innerText = "Loading AI Model...";
-      model = await tmImage.load(modelURL, metadataURL);
-      maxPredictions = model.getTotalClasses();
+      try {
+        if (!URL || URL === "PASTE_YOUR_MODEL_URL_HERE") {
+          statusBox.innerText = "Error: Add your Teachable Machine URL first.";
+          statusBox.style.color = "#ff5252";
+          return;
+        }
 
-      document.getElementById("status").innerText = "Starting rear camera...";
-      const stream = await getRearCameraStream();
+        const formattedURL = URL.endsWith("/") ? URL : URL + "/";
+        const modelURL = formattedURL + "model.json";
+        const metadataURL = formattedURL + "metadata.json";
 
-      video = document.createElement("video");
-      video.srcObject = stream;
-      video.setAttribute("playsinline", "");
-      video.muted = true;
-      await video.play();
+        statusBox.style.color = "#ffea00";
+        statusBox.innerText = "Loading AI Model...";
+        model = await tmImage.load(modelURL, metadataURL);
+        maxPredictions = model.getTotalClasses();
 
-      canvas = document.createElement("canvas");
-      canvas.width = 320;
-      canvas.height = 320;
-      ctx = canvas.getContext("2d");
+        statusBox.innerText = "Starting rear camera...";
+        const stream = await getRearCameraStream();
 
-      document.getElementById("webcam-container").innerHTML = "";
-      document.getElementById("webcam-container").appendChild(canvas);
+        video = document.createElement("video");
+        video.srcObject = stream;
+        video.setAttribute("playsinline", "");
+        video.muted = true;
+        await video.play();
 
-      labelContainer = document.getElementById("label-container");
-      labelContainer.innerHTML = "";
-      for (let i = 0; i < maxPredictions; i++) {
-        labelContainer.appendChild(document.createElement("div"));
+        canvas = document.createElement("canvas");
+        canvas.width = 320;
+        canvas.height = 320;
+        ctx = canvas.getContext("2d");
+
+        const webcamContainer = document.getElementById("webcam-container");
+        webcamContainer.innerHTML = "";
+        webcamContainer.appendChild(canvas);
+
+        labelContainer = document.getElementById("label-container");
+        labelContainer.innerHTML = "";
+        for (let i = 0; i < maxPredictions; i++) {
+          labelContainer.appendChild(document.createElement("div"));
+        }
+
+        statusBox.innerText = "Scanning road...";
+        statusBox.style.color = "#69f0ae";
+
+        if (!isRunning) {
+          isRunning = true;
+          window.requestAnimationFrame(loop);
+        }
+      } catch (error) {
+        statusBox.innerText = "Error: " + (error.message || "Could not start camera/AI");
+        statusBox.style.color = "#ff5252";
       }
-
-      document.getElementById("status").innerText = "Scanning road...";
-      window.requestAnimationFrame(loop);
     }
 
     async function loop() {
+      if (!isRunning) return;
+
       if (video && video.readyState >= 2) {
         ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
         await predict();
       }
+
       window.requestAnimationFrame(loop);
     }
 
     function speakAlert(text) {
+      if (!("speechSynthesis" in window)) return;
+
       const now = Date.now();
       if (text !== lastSpoken || (now - lastSpokenTime) > 3000) {
         window.speechSynthesis.cancel();
